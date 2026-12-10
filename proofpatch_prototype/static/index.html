@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProofPatch - Requirement Regression Detector</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c2230;--mute:#667085;--line:#e3e6ec;--red:#c62828;--green:#2e7d32;--amber:#b26a00;--accent:#3b5bdb}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:1100px;margin:0 auto;padding:20px}
+h1{margin:0;font-size:26px}.sub{color:var(--mute);margin:2px 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+label{font-weight:600;display:block;margin-bottom:6px}
+textarea{width:100%;height:270px;font:13px/1.45 ui-monospace,Consolas,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;resize:vertical}
+button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 12px;cursor:pointer;margin:0 6px 6px 0}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;padding:10px 22px}
+button:disabled{opacity:.6}
+ul{margin:6px 0 0;padding-left:20px}
+details summary{cursor:pointer;color:var(--mute)}
+details textarea{height:200px;margin-top:8px}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;color:#fff}
+.bad{background:var(--red)}.ok{background:var(--green)}.warn{background:var(--amber)}
+.banner{border-left:6px solid;font-size:16px}
+.banner.bad{border-color:var(--red);background:#fdecec;color:var(--ink)}
+.banner.ok{border-color:var(--green);background:#eaf6eb;color:var(--ink)}
+table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}
+code{font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.foot{color:var(--mute);font-size:12px}
+</style>
+</head>
+<body>
+<main>
+  <h1>ProofPatch</h1>
+  <p class="sub">Requirement-aware regression detection: paste the before and after code, and it checks the change against approved requirements.</p>
+
+  <div class="card">
+    <label>Approved requirements</label>
+    <ul id="reqlist"></ul>
+    <details><summary>Edit requirement records (JSON)</summary><textarea id="reqs" spellcheck="false"></textarea></details>
+  </div>
+
+  <div class="card"><label>Try a scenario</label><div id="presets"></div></div>
+
+  <div class="grid">
+    <div class="card"><label for="base">Before (approved baseline)</label><textarea id="base" spellcheck="false"></textarea></div>
+    <div class="card"><label for="head">After (modified code)</label><textarea id="head" spellcheck="false"></textarea></div>
+  </div>
+
+  <button class="primary" id="go" onclick="analyze()">Analyze change</button>
+  <div id="out"></div>
+  <p class="foot">Prototype. Verdicts cover only the tested scope and never mean the code is safe. Pasted code runs locally for this demo; a real deployment would use sandboxed workers.</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const CLS = {'VERIFIED VIOLATION':'bad','NO VIOLATION DETECTED':'ok','INCONCLUSIVE':'warn'};
+const badge = v => `<span class="badge ${CLS[v]}">${esc(v)}</span>`;
+const show = r => 'ok' in r ? '<code>' + esc(JSON.stringify(r.ok)) + '</code>' : 'unsupported' in r ? 'n/a (not in before-code)' : 'error';
+let examples = [];
+
+async function init() {
+  const [reqs, ex] = await Promise.all([fetch('/requirements').then(r => r.json()), fetch('/examples').then(r => r.json())]);
+  $('reqs').value = JSON.stringify(reqs, null, 2);
+  $('reqlist').innerHTML = reqs.map(r => `<li><b>${esc(r.id)}</b> ${esc(r.text)}</li>`).join('');
+  examples = ex;
+  $('presets').innerHTML = ex.map((e, i) => `<button onclick="load(${i})">${esc(e.title)}</button>`).join('');
+  load(0);
+}
+function load(i) { $('base').value = examples[i].base_code; $('head').value = examples[i].head_code; $('out').innerHTML = ''; }
+const err = m => `<div class="card banner bad"><b>Could not analyze:</b> ${esc(m)}</div>`;
+
+async function analyze() {
+  let reqs;
+  try { reqs = JSON.parse($('reqs').value); } catch (e) { $('out').innerHTML = err('Requirements JSON is invalid: ' + e.message); return; }
+  $('go').disabled = true; $('out').innerHTML = '<p class="sub">Analyzing...</p>';
+  try {
+    const res = await fetch('/analyses', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({base_code: $('base').value, head_code: $('head').value, requirements: reqs})});
+    const data = await res.json();
+    $('out').innerHTML = res.ok ? render(data) : err(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail));
+  } catch (e) { $('out').innerHTML = err(e.message); }
+  $('go').disabled = false;
+}
+
+function render(d) {
+  const names = d.changed_functions.map(n => `<code>${esc(n)}</code>`).join(', ') || 'none';
+  const nBad = d.findings.filter(f => f.verdict === 'VERIFIED VIOLATION').length;
+  let h = '';
+  if (!d.changed_functions.length) {
+    h = `<div class="card banner ok"><b>No code change detected.</b></div>`;
+  } else {
+    h = `<div class="card banner ${nBad ? 'bad' : 'ok'}"><b>${nBad ? nBad + ' requirement violation(s) verified' : 'No violation detected in the tested scope'}</b>
+      <div class="sub">Changed functions: ${names} &middot; analysis ${esc(d.id)}</div></div>`;
+  }
+  h += d.findings.map(f => `<div class="card"><div class="head"><div><b>${esc(f.requirement)}</b> v${esc(f.version)} &mdash; ${esc(f.text)}
+      <div class="sub">Linked to <code>${esc(f.function)}</code> (match score ${f.trace_score})</div></div>${badge(f.verdict)}</div>
+      <table><tr><th>Scenario</th><th>Expected</th><th>Before</th><th>After</th><th>Verdict</th></tr>
+      ${f.cases.map(c => `<tr><td><code>${esc(f.function)}(${esc(Object.entries(c.case.args).map(([k, v]) => k + '=' + JSON.stringify(v)).join(', '))})</code></td>
+        <td><code>${esc(c.case.op)} ${esc(JSON.stringify(c.case.value))}</code></td><td>${show(c.base)}</td><td>${show(c.head)}</td>
+        <td>${badge(c.verdict)}<div class="sub">${esc(c.why)}</div></td></tr>`).join('') || '<tr><td colspan="5">No executable oracle case for this function.</td></tr>'}
+      </table></div>`).join('');
+  if (d.not_impacted.length) h += `<p class="sub">Not impacted by this change: ${d.not_impacted.map(esc).join(', ')}</p>`;
+  return h;
+}
+init();
+</script>
+</body>
+</html>

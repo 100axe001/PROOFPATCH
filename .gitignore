@@ -1,0 +1,15 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Python cache and bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Generated analysis output
+report.json
+
+# OS files
+.DS_Store

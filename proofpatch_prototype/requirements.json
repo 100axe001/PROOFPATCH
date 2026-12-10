@@ -1,0 +1,25 @@
+[
+  {
+    "id": "R-001", "version": 1, "status": "approved",
+    "text": "Total discount cannot exceed 40 percent.",
+    "oracle": [
+      {"function": "final_discount", "args": {"coupon": 35, "premium": true}, "op": "<=", "value": 40},
+      {"function": "final_discount", "args": {"coupon": 50}, "op": "<=", "value": 40}
+    ]
+  },
+  {
+    "id": "R-002", "version": 1, "status": "approved",
+    "text": "Premium users receive an additional 10 percent discount, subject to the total cap.",
+    "oracle": [
+      {"function": "final_discount", "args": {"coupon": 20, "premium": true}, "op": "==", "value": 30}
+    ]
+  },
+  {
+    "id": "R-003", "version": 1, "status": "approved",
+    "text": "Users aged 18 or above are eligible.",
+    "oracle": [
+      {"function": "is_eligible", "args": {"age": 18}, "op": "==", "value": true},
+      {"function": "is_eligible", "args": {"age": 17}, "op": "==", "value": false}
+    ]
+  }
+]
